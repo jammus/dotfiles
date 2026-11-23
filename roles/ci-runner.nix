@@ -1,15 +1,17 @@
-{ pkgs, lib, config, inputs, ... }:
-let
-  publicKeys = import ../common/public-keys.nix;
-in
+{ pkgs, inputs, ... }:
 {
   imports = [ ../modules/dev-container.nix ];
-  
+
   devContainers.ci-runner = {
-    hostAddress = "192.168.100.10";
     localAddress = "192.168.100.12";
-    enableFirewallFiltering = false;
     autoStart = true;
+    # Resolve internal names (forge.int.r12.sh) via the internal resolver.
+    nameservers = [ "192.168.100.10" ];
+    user = {
+      name = "runner";
+      uid = 1048;
+      description = "Runner";
+    };
     config = {
       imports = [
         inputs.home-manager.nixosModules.home-manager
@@ -35,21 +37,9 @@ in
       networking.hosts = {
         "192.168.100.10" = [ "taskmaster" "forge.int.r12.sh" ];
       };
-      networking.nameservers = [ "192.168.100.10" ];
-      networking.useHostResolvConf = lib.mkForce false;
       networking.firewall = {
         enable = true;
         allowedTCPPorts = [ 22 ];
-      };
-      users.users.runner = {
-        uid = 1048;
-        initialHashedPassword = "*";
-        isNormalUser = true;
-        description = "Runner";
-        extraGroups = [
-          "runner"
-        ];
-        openssh.authorizedKeys.keys = publicKeys.authorizedKeys;
       };
       services.forgejo-runner = {
         package = pkgs.forgejo-runner;
