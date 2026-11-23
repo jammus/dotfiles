@@ -1,4 +1,4 @@
-{ pkgs, inputs, lib, ... }:
+{ pkgs, inputs, ... }:
 
 let
   lightpanda = pkgs.callPackage ../packages/lightpanda/package.nix { };
@@ -38,14 +38,25 @@ let
     "192.168.100.0/24"
   ];
 
-  # Everything an agent container shares; only the arguments differ.
+  agentPackages = [
+    pkgs.claude-code
+    inputs.backlog-md.packages.x86_64-linux.default
+  ];
+  clawPackages = [
+    lightpanda
+    pkgs.uv
+  ];
+
   mkAgent =
     {
       localAddress,
       uid ? 1047,
       autoStart ? false,
       nameservers ? [ ],
-      agentContainer ? { },
+      packages ? agentPackages,
+      extraHomeModules ? [ ],
+      homeConfig ? { },
+      extra ? { },
     }:
     {
       inherit localAddress autoStart nameservers;
@@ -60,34 +71,33 @@ let
 
       config = {
         imports = [ agentContainerModule ];
-        inherit agentContainer;
+        agentContainer = {
+          inherit
+            packages
+            extraHomeModules
+            homeConfig
+            ;
+        };
       };
-    };
+    } // extra;
 
-  # claws and little-guy are identical apart from their address.
   mkClaw = localAddress: mkAgent {
     inherit localAddress;
     uid = 1049;
     autoStart = true;
-    agentContainer = {
-      extraHomeModules = [ ../home/claws.nix ];
-      extraPackages = [
-        lightpanda
-        pkgs.uv
-      ];
-    };
+    packages = clawPackages;
+    extraHomeModules = [ ../home/claws.nix ];
   };
 
   devContainers = {
-    agent-host = (mkAgent {
+    agent-host = mkAgent {
       localAddress = "192.168.100.11";
-    }) // {
-      enableFirewallFiltering = true;
-      inherit allowedDomains allowedIps;
+      extra = {
+        enableFirewallFiltering = true;
+        inherit allowedDomains allowedIps;
+      };
     };
 
-    # Public DNS: not firewall filtered, meant to reach what the internal
-    # resolver blocks.
     research = mkAgent {
       localAddress = "192.168.100.13";
       nameservers = [ "1.1.1.1" ];
@@ -95,11 +105,11 @@ let
 
     pi = mkAgent {
       localAddress = "192.168.100.15";
-      agentContainer.homeConfig.programs.direnv.config.whitelist.prefix = [ "/home/agent/code" ];
+      homeConfig.programs.direnv.config.whitelist.prefix = [ "/home/agent/code" ];
     };
-  } // lib.mapAttrs (_: mkClaw) {
-    claws = "192.168.100.16";
-    little-guy = "192.168.100.17";
+
+    claws = mkClaw "192.168.100.16";
+    little-guy = mkClaw "192.168.100.17";
   };
 in
 {

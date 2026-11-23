@@ -13,13 +13,11 @@ let
   ];
 
   defaultPackages = [
-    pkgs.claude-code
     pkgs.bind
     pkgs.git
     pkgs.direnv
     pkgs.devenv
     pkgs.vim
-    inputs.backlog-md.packages.x86_64-linux.default
   ];
 
   interactiveShellInit = ''
@@ -61,13 +59,13 @@ in
     basePackages = mkOption {
       type = types.listOf types.package;
       default = defaultPackages;
-      description = "System packages present in every agent container.";
+      description = "System packages present in every container using this module.";
     };
 
-    extraPackages = mkOption {
+    packages = mkOption {
       type = types.listOf types.package;
       default = [ ];
-      description = "Additional system packages for this container.";
+      description = "System packages for this container's flavour (agent tooling, etc.).";
     };
 
     hosts = mkOption {
@@ -91,7 +89,7 @@ in
       };
     };
 
-    environment.systemPackages = cfg.basePackages ++ cfg.extraPackages;
+    environment.systemPackages = cfg.basePackages ++ cfg.packages;
 
     programs = {
       fish.enable = true;
