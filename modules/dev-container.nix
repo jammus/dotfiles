@@ -50,6 +50,37 @@ let
         default = [];
         description = "Additional IP addresses to allow (backup if DNS fails)";
       };
+
+      bindMounts = mkOption {
+        type = types.attrsOf (types.submodule {
+          options = {
+            hostPath = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Path on the host to bind into the container.";
+            };
+            isReadOnly = mkOption {
+              type = types.bool;
+              default = false;
+              description = "Mount the host path read-only inside the container.";
+            };
+          };
+        });
+        default = {};
+        example = literalExpression ''
+          {
+            "/home/agent/shared" = {
+              hostPath = "/srv/agent-shared";
+              isReadOnly = false;
+            };
+          }
+        '';
+        description = ''
+          Directories shared between host and container. The attribute name is
+          the mount point inside the container, `hostPath` is the source on the
+          host.
+        '';
+      };
     };
   };
   
@@ -60,6 +91,7 @@ let
     hostAddress = containerCfg.hostAddress;
     localAddress = containerCfg.localAddress;
     privateUsers = "pick";
+    bindMounts = containerCfg.bindMounts;
     config = { config, pkgs, lib, ... }: {
       imports = [
         ../common/base.nix
