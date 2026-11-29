@@ -52,7 +52,13 @@ let
       localAddress,
       uid ? 1047,
       autoStart ? false,
-      nameservers ? [ ],
+      # Do not inherit the host's resolv.conf: nixos-containers copies it once at
+      # container start, which for autoStart containers happens before the host
+      # itself has a nameserver - leaving the container with no DNS at all.
+      nameservers ? [
+        "192.168.100.10"
+        "192.168.88.1"
+      ],
       packages ? agentPackages,
       extraHomeModules ? [ ],
       homeConfig ? { },
@@ -75,8 +81,7 @@ let
           inherit
             packages
             extraHomeModules
-            homeConfig
-            ;
+            homeConfig;
         };
       };
     } // extra;
