@@ -5,12 +5,20 @@
 #      initrd sections over this one, or
 #   2) fill in the UUIDs from `blkid` after the LUKS + btrfs setup in NOTES.md.
 #
-# Expected layout (single disk, nvme0n1):
+# Expected layout (single disk, nvme0n1 = 251GB):
 #
-#   p1  300M   vfat   ESP, shared with macOS        -> /boot
-#   p2         APFS   macOS Tahoe (kept)            -> untouched
-#   p3         LUKS2  -> btrfs, subvolumes          -> /, /nix, /home, /persist
-#   p4  8G     LUKS2  swap (optional, for hibernate; see NOTES.md)
+#   p1  314M   vfat   ESP, shared with macOS        -> /boot
+#   p2  120G   APFS   macOS 14.7.6 Sonoma (kept)    -> untouched
+#   p3   32G   exFAT  macOS<->Linux file bridge     -> /media/share
+#   p4   16G   LUKS2  swap (optional, hibernate)    -> see NOTES.md
+#   p5  ~82G   LUKS2  -> btrfs, subvolumes          -> /, /nix, /home, /persist
+#
+# The APFS container has already been shrunk to 120G, leaving 130.7G
+# unallocated on disk0. cfdisk on /dev/nvme0n1 carves p3/p4/p5 out of it.
+#
+# p3 is not optional in practice: macOS FileVault is on, so Linux cannot read
+# the APFS volume at all. exFAT is the only bridge between the two systems,
+# and the opportunity to create it is gone once the install is done.
 #
 # Subvolumes: @ (root), @nix, @home, @persist — same logical shape as
 # giant-head, minus ZFS.
@@ -28,6 +36,7 @@
     "usb_storage"
     "sd_mod"
     "sdhci_pci"
+    "usbhid" # external keyboard fallback if applespi ever misbehaves
   ];
   boot.initrd.kernelModules = [ ];
   boot.kernelModules = [ "kvm-intel" ];
@@ -37,6 +46,9 @@
   # Replace with the LUKS2 container UUID from `blkid /dev/nvme0n1p3`.
   boot.initrd.luks.devices."cryptroot".device =
     "/dev/disk/by-uuid/00000000-0000-0000-0000-000000000000";
+  # Pass NVMe TRIM through the mapper. Without it the SSD never hears about
+  # blocks btrfs has freed and write performance decays over time.
+  boot.initrd.luks.devices."cryptroot".allowDiscards = true;
 
   # Run `cryptsetup luksDump` and put the *inner* LUKS2 header here so the
   # disk can only be unlocked with the right passphrase + header pair.
@@ -70,16 +82,30 @@
   };
 
   # --- ESP (shared with macOS) -------------------------------------------
-  # 300M, not ours alone. systemd-boot lives here; macOS files must survive.
+  # 314M, not ours alone. systemd-boot lives here; macOS files must survive.
   fileSystems."/boot" = {
     device = "/dev/disk/by-uuid/0000-0000";
     fsType = "vfat";
     options = [ "fmask=0077" "dmask=0077" ];
   };
 
+  # --- Shared exFAT partition --------------------------------------------
+  # The only way to move files between macOS and Linux while FileVault seals
+  # the APFS volume. gid 100 is `users` on NixOS. `nofail` keeps a missing or
+  # dirty p3 from blocking multi-user.target.
+  fileSystems."/media/share" = {
+    device = "/dev/disk/by-uuid/0000-0000";
+    fsType = "exfat";
+    options = [ "uid=1000" "gid=100" "fmask=0133" "dmask=0022" "nofail" ];
+  };
+
   # Swap: zramSwap is on in configuration.nix. A disk swap partition is a
   # separate decision — see the hibernation section of NOTES.md.
   swapDevices = [ ];
+
+  # exfat is not in the default set; without this nothing puts the module in
+  # the initrd and the share is unavailable early.
+  boot.supportedFilesystems = [ "exfat" ];
 
   networking.useDHCP = lib.mkDefault true;
 

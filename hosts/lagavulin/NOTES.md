@@ -1,7 +1,8 @@
-# lagavulin — MacBook Pro 16" (2019), NixOS
+# lagavulin — MacBook Pro 15" (2019), NixOS
 
-`MacBookPro16,1`: i9-9980HK, Radeon Pro 5500M (Navi 14), Apple T2, 300M shared
-ESP, macOS Tahoe kept on the APFS partition.
+`MacBookPro15,1`: i7-9750H (Coffee Lake Refresh), Radeon Pro 555X (Polaris 11),
+Apple T2, 314M shared ESP, 251GB SSD, 16GB RAM. macOS 14.7.6 Sonoma kept on
+the APFS partition, FileVault on.
 
 Role: desk-bound x86 workstation. The M1 (`chuckd`) stays on macOS as the
 portable daily driver — see the reasoning in the chat that produced this host.
@@ -10,10 +11,15 @@ portable daily driver — see the reasoning in the chat that produced this host.
 
 | Part | Size | FS | Mount |
 |---|---|---|---|
-| nvme0n1p1 | 300M | vfat | `/boot` (shared with macOS — do not delete) |
-| nvme0n1p2 | — | APFS | macOS Tahoe, untouched |
-| nvme0n1p3 | rest | LUKS2 → btrfs | `/`, `/nix`, `/home`, `/persist` |
-| nvme0n1p4 | 8G | LUKS2 swap | optional, see Hibernation |
+| nvme0n1p1 | 314M | vfat | `/boot` (shared with macOS — do not delete) |
+| nvme0n1p2 | 120G | APFS | macOS 14.7.6 Sonoma, untouched |
+| nvme0n1p3 | 32G | exFAT | `/media/share` (the only macOS ↔ Linux bridge) |
+| nvme0n1p4 | 16G | LUKS2 swap | optional, see Hibernation |
+| nvme0n1p5 | ~82G | LUKS2 → btrfs | `/`, `/nix`, `/home`, `/persist` |
+
+The APFS container has already been shrunk to 120G
+(`sudo diskutil apfs resizeContainer disk1 120g`), leaving 130.7G unallocated.
+`cfdisk /dev/nvme0n1` carves p3/p4/p5 out of that free space.
 
 btrfs subvolumes: `@`, `@nix`, `@home`, `@persist` (same logical shape as
 giant-head, minus ZFS).
@@ -26,26 +32,40 @@ only thing we actually wanted was snapshots, which btrfs gives us in-tree.
 ## Pre-install (macOS side)
 
 1. Full Time Machine backup. The T2 partition work is not reversible.
-2. Shrink APFS to make room: Disk Utility, or
-   `diskutil apfs resizeContainer disk1 600g` (leave room for Linux + swap).
+2. Shrink APFS to make room: already done —
+   `sudo diskutil apfs resizeContainer disk1 120g`. Growing it back only
+   works while the freed space is still unallocated, so do not let anything
+   claim it before the Linux install.
 3. Security: hold **Cmd+R** into Recovery → Utilities → Startup Security
    Utility → set secure boot to **No Security** and allow booting from
-   external media. This is what disables FileVault; there is no way around it
-   for Linux on a T2 Mac.
+   external media. Without this the T2 firmware refuses to boot the
+   installer at all.
+
+   Note this does **not** disable FileVault — encryption is a separate
+   setting and stays on. That is precisely why the exFAT partition above is
+   mandatory: Linux cannot read an APFS volume that FileVault has sealed, so
+   without it there is no way to move a single file between the two systems.
 4. Follow <https://wiki.t2linux.org/guides/preinstall/> — it covers the
-   partition creation and the `bless` step that makes Linux appear in the
-   power-button boot picker.
+   partition creation and the boot-picker behaviour.
 5. Wi-Fi/BT firmware: we get it declaratively
    (`hardware.apple-t2.firmware.enable`), so nothing to do here unless
    `nixos-install` needs network and the live ISO has no driver — in that case
    use the imperative `get-apple-firmware` from the install guide.
+6. **Use the T2 ISO, not upstream NixOS.** `t2linux/nixos-t2-iso` ships a
+   T2-patched kernel with the Wi-Fi/BT firmware baked in, so the live
+   environment has a working keyboard, trackpad and network:
+   <https://github.com/t2linux/nixos-t2-iso/releases/latest> — take
+   `nixos-t2-iso-minimal.iso` (the GNOME variant is split into .part files).
+   With this ISO, step 5 is unnecessary.
 
 ## Install
 
 ```bash
 # in the live environment
-cryptsetup luksFormat /dev/nvme0n1p3
-cryptsetup open /dev/nvme0n1p3 cryptroot
+cfdisk /dev/nvme0n1          # carve p3/p4/p5 out of the 130.7G free space
+mkfs.exfat -n SHARE /dev/nvme0n1p3
+cryptsetup luksFormat /dev/nvme0n1p5      # p4 swap is set up in Hibernation
+cryptsetup open /dev/nvme0n1p5 cryptroot
 mkfs.btrfs /dev/mapper/cryptroot
 mount /dev/mapper/cryptroot /mnt
 btrfs subvolume create /mnt/@{,nix,home,persist}
@@ -71,9 +91,15 @@ nixos-install --flake .#lagavulin
 
 ## First boot checklist
 
-- [ ] `df /boot` — a 300M ESP with macOS on it. If generations start failing
-      to build, lower `boot.loader.systemd-boot.configurationLimit` (currently
-      5) before touching anything else.
+- [ ] `df /boot` — a 314M ESP with macOS on it, and roughly 80-100M per
+      systemd-boot generation. `configurationLimit` is 3, which is about all
+      it holds. If builds start failing on /boot, drop it to 2 first.
+- [ ] LUKS passphrase accepts typing — the internal keyboard is SPI, so
+      `applespi`/`spi_pxa2xx_platform`/`intel_lpss_pci`/`applesmc` must be in
+      the initrd (they are, in configuration.nix). Without them the machine
+      cannot get past the passphrase prompt with no USB keyboard attached.
+- [ ] `nix.gc` ran: `systemctl list-timers nix-gc.timer`. The store hygiene
+      settings are the direct fix for what happened on the macOS side.
 - [ ] Internal display up, backlight adjust works.
 - [ ] Keyboard, trackpad (no force-touch/palm-rejection — expected on Linux).
 - [ ] `tiny-dfr` running: `systemctl status tiny-dfr`, Touch Bar shows media
@@ -115,10 +141,10 @@ the `amdgpu-off.service` from
 <https://wiki.t2linux.org/guides/hybrid-graphics/>, then test with a monitor
 attached before relying on it.
 
-**Hibernation.** `zramSwap` only. If you want a real hibernate, create a
-second LUKS2 partition for swap during the pre-install (you will not get
-another chance once APFS is grown back), add it as `boot.initrd.luks.devices`
-+ `swapDevices` + `boot.resumeDevice`. Untested on T2 — measure before
+**Hibernation.** `zramSwap` only. If you want a real hibernate, create the
+16G LUKS2 swap at p4 during the pre-install (you will not get another chance
+once APFS is grown back), add it as `boot.initrd.luks.devices` +
+`swapDevices` + `boot.resumeDevice`. Untested on T2 — measure before
 depending on it.
 
 **Shared ESP with macOS.** Never let anything format `/boot`. Apple's

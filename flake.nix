@@ -132,6 +132,7 @@
       system = "x86_64-linux";
       modules = [
         nixos-hardware.nixosModules.apple-t2
+        nixos-hardware.nixosModules.apple-macbook-pro
         stylix.nixosModules.stylix
         niri.nixosModules.niri
         ./hosts/lagavulin/configuration.nix
