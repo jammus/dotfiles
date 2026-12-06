@@ -47,46 +47,163 @@ only thing we actually wanted was snapshots, which btrfs gives us in-tree.
    without it there is no way to move a single file between the two systems.
 4. Follow <https://wiki.t2linux.org/guides/preinstall/> — it covers the
    partition creation and the boot-picker behaviour.
-5. Wi-Fi/BT firmware: we get it declaratively
-   (`hardware.apple-t2.firmware.enable`), so nothing to do here unless
-   `nixos-install` needs network and the live ISO has no driver — in that case
-   use the imperative `get-apple-firmware` from the install guide.
-6. **Use the T2 ISO, not upstream NixOS.** `t2linux/nixos-t2-iso` ships a
-   T2-patched kernel with the Wi-Fi/BT firmware baked in, so the live
-   environment has a working keyboard, trackpad and network:
+
+### Install media
+
+5. **Use the T2 ISO, not upstream NixOS.** `t2linux/nixos-t2-iso` is built
+   around a patched `linux-t2` kernel:
    <https://github.com/t2linux/nixos-t2-iso/releases/latest> — take
-   `nixos-t2-iso-minimal.iso` (the GNOME variant is split into .part files).
-   With this ISO, step 5 is unnecessary.
+   `nixos-t2-iso-minimal.iso` (the GNOME variant is split into `.part` files).
+
+   Verified at `v6.18.35`: `version.txt` reads `26.11.20260616.567a49d`, the
+   kernel is `linux-t2-6.18.35`, the initrd carries `apple-bce.ko`, and
+   `EFI/BOOT/BOOTX64.EFI` is present — that last one is the path Startup
+   Manager looks for.
+
+   Write it raw; no reformatting and no erasing first:
+
+   ```bash
+   diskutil list external                 # confirm the stick's identifier
+   diskutil unmountDisk /dev/diskX
+   sudo dd if=nixos-t2-iso-minimal.iso of=/dev/rdiskX bs=1m
+   ```
+
+6. **The ISO does not contain the Wi-Fi firmware.** It ships the *extractor*,
+   not the blobs: unpacking the squashfs at v6.18.35 turns up no
+   `brcmfmac4364` anywhere, only `get-apple-firmware`. Without staging, the
+   live environment has no network and `nixos-install` cannot run.
+
+   Of the five methods in the firmware guide, only one works here:
+
+   - **Method 4** (read the firmware off the macOS partition) — impossible.
+     `linux-apfs-rw` rejects encrypted volumes outright (`super.c:1515`,
+     *"encrypted volumes are not supported"*) and this macOS volume is
+     FileVault-sealed.
+   - **Method 5** (download a macOS recovery image from Apple) — needs
+     internet, which is the very thing we are trying to obtain.
+   - **Method 1** (stage on the ESP from macOS, retrieve from Linux) — the
+     only offline option. Use the official script; it renames the files the
+     way `brcmfmac` actually requests them. A flat
+     `brcmfmac4364-pcie.bin` rename is not sufficient.
+
+7. Back up the ESP before anything writes to it — systemd-boot will overwrite
+   `/EFI/BOOT/BOOTX64.EFI`:
+
+   ```bash
+   sudo diskutil mount disk0s1
+   sudo cp -a /Volumes/EFI ~/Desktop/efi-backup-$(date +%F)
+   ```
+
+8. Stage the firmware (Method 1) and the repo, then unmount:
+
+   ```bash
+   curl -L -o ~/Downloads/firmware.sh https://wiki.t2linux.org/tools/firmware.sh
+   bash ~/Downloads/firmware.sh          # choose Method 1
+
+   mkdir -p /Volumes/EFI/lagavulin
+   rsync -a --exclude=.git ~/dots/ /Volumes/EFI/lagavulin/
+   cp /Volumes/EFI/lagavulin/flake-install.nix /Volumes/EFI/lagavulin/flake.nix
+   sync
+   sudo diskutil unmount disk0s1
+   ```
+
+   The staged copy is ~2.0M, which the 314M ESP absorbs without trouble.
+
+### Why flake-install.nix exists
+
+`nixos-install --flake` fetches **every** locked input, not just the ones the
+host imports. `./flake.nix` declares three that are unreachable from a live
+environment:
+
+| Input | URL | From the live env |
+|---|---|---|
+| `paved-paths` | `git+http://taskmaster:3000/...` | unreachable |
+| `media-extensions` | `git+ssh://gitea@forge.int.r12.sh:2222/...` | unreachable |
+| `secrets` | `git+ssh://git@github.com/jammus/secrets.git` | no key |
+
+Of those, only `paved-paths` is consumed by lagavulin's tree, and only for
+one package in `home.packages`. `flake-install.nix` declares the public
+subset and drops that package; every module and every option is otherwise
+identical, so the installed system is the real system rather than a stopgap
+to be replaced. It is only named `flake.nix` inside the ESP copy — the
+repo's own `./flake.nix` is untouched.
 
 ## Install
 
+### Live environment
+
 ```bash
-# in the live environment
-cfdisk /dev/nvme0n1          # carve p3/p4/p5 out of the 130.7G free space
+sudo mkdir -p /lib/firmware/brcm
+sudo get-apple-firmware     # -> "Retrieve the firmware from the EFI partition"
+nmtui                       # join Wi-Fi, then verify with ping
+lsblk                       # p1 ESP 314M, p2 APFS, ~130.7G free
+```
+
+### Partition and format
+
+```bash
+cfdisk /dev/nvme0n1         # free space only: p3 32G exFAT, p4 16G, p5 rest
 mkfs.exfat -n SHARE /dev/nvme0n1p3
-cryptsetup luksFormat /dev/nvme0n1p5      # p4 swap is set up in Hibernation
+
+cryptsetup luksFormat /dev/nvme0n1p5
 cryptsetup open /dev/nvme0n1p5 cryptroot
-mkfs.btrfs /dev/mapper/cryptroot
+mkfs.btrfs -L nixos /dev/mapper/cryptroot
+
 mount /dev/mapper/cryptroot /mnt
 btrfs subvolume create /mnt/@{,nix,home,persist}
 umount /mnt
-mount -o subvol=@,compress=zstd:1 /dev/mapper/cryptroot /mnt
-mkdir -p /mnt/{nix,home,persist,boot}
-mount -o subvol=@nix,compress=zstd:1 /dev/mapper/cryptroot /mnt/nix
-mount -o subvol=@home,compress=zstd:1 /dev/mapper/cryptroot /mnt/home
-mount -o subvol=@persist,compress=zstd:1 /dev/mapper/cryptroot /mnt/persist
-mount /dev/nvme0n1p1 /mnt/boot          # existing ESP, do not reformat
 
-blkid                                   # fill in the UUIDs in
-                                        # hardware-configuration.nix
+O="-o compress=zstd:1,noatime"
+mount $O,subvol=@        /dev/mapper/cryptroot /mnt
+mkdir -p /mnt/{nix,home,persist,boot,media/share}
+mount $O,subvol=@nix     /dev/mapper/cryptroot /mnt/nix
+mount $O,subvol=@home    /dev/mapper/cryptroot /mnt/home
+mount $O,subvol=@persist /dev/mapper/cryptroot /mnt/persist
+mount /dev/nvme0n1p1 /mnt/boot         # existing ESP, do not reformat
 ```
 
-Then the usual:
+`p4` stays inert until configured — `configuration.nix` has `swapDevices = []`.
+Create it only if hibernate is ever wanted: the space is not recoverable once
+APFS grows back.
+
+### UUIDs
+
+Exactly three placeholders in `hardware-configuration.nix`. Every btrfs mount
+goes through `/dev/mapper/cryptroot` and needs no UUID of its own.
 
 ```bash
-nixos-generate-config --root /mnt       # to sanity-check initrd modules
-# merge, don't overwrite, hardware-configuration.nix
-nixos-install --flake .#lagavulin
+blkid /dev/nvme0n1p1 /dev/nvme0n1p3 /dev/nvme0n1p5
+```
+
+| Option | Device |
+|---|---|
+| `boot.initrd.luks.devices."cryptroot".device` | nvme0n1p5 |
+| `fileSystems."/boot".device` | nvme0n1p1 |
+| `fileSystems."/media/share".device` | nvme0n1p3 |
+
+The file to edit is
+`/mnt/boot/lagavulin/hosts/lagavulin/hardware-configuration.nix`.
+
+`nixos-generate-config --root /mnt` is optional — the initrd module list in
+this repo is hand-written and already correct — but running it once and
+diffing is cheap insurance.
+
+### Install
+
+```bash
+nixos-install --flake /mnt/boot/lagavulin#lagavulin
+```
+
+Expect a long wait over Wi-Fi. It also fetches a macOS recovery image for
+`hardware.apple-t2.firmware`; if that build fails, comment the firmware block
+out, install, then re-add it with `nixos-rebuild switch`.
+
+### After first boot
+
+```bash
+# once on a network that can reach the forge
+git clone <dots> ~/dots && cd ~/dots
+sudo nixos-rebuild switch --flake .#lagavulin   # picks up paved-paths
 ```
 
 ## First boot checklist
