@@ -38,6 +38,27 @@ let
         '';
       };
 
+      blockedIps = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "100.64.0.0/10" ];
+        description = ''
+          Destination IPs or CIDRs the container must never reach, enforced in
+          its own OUTPUT chain (e.g. 100.64.0.0/10, which the host routes out
+          tailscale0).
+        '';
+      };
+
+      tun = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Give the container /dev/net/tun (plus CAP_NET_ADMIN in its own network
+          namespace). Only needed for in-container VPNs; nixpkgs hands it out by
+          default to user-namespaced containers with a private network.
+        '';
+      };
+
       autoStart = mkOption {
         type = types.bool;
         default = false;
@@ -126,6 +147,16 @@ let
               default = false;
               description = "Mount the host path read-only inside the container.";
             };
+            mountOptions = mkOption {
+              type = types.str;
+              default = "";
+              example = "idmap";
+              description = ''
+                Extra comma-separated mount options, e.g. `idmap` to give a
+                user-namespaced container the same numeric uids as the host.
+                Mounts that set this are passed to nspawn as extra flags.
+              '';
+            };
           };
         });
         default = {};
@@ -146,14 +177,26 @@ let
     };
   };
   
+  hasMountOptions = m: m.mountOptions != "";
+
+  bindFlag = mountPoint: m:
+    "${if m.isReadOnly then "--bind-ro" else "--bind"}="
+    + optionalString (m.hostPath != null) "${m.hostPath}:"
+    + "${mountPoint}:${m.mountOptions}";
+
   mkDevContainer = name: containerCfg:
+  let
+    plainMounts = filterAttrs (_: m: !hasMountOptions m) containerCfg.bindMounts;
+    flaggedMounts = filterAttrs (_: hasMountOptions) containerCfg.bindMounts;
+  in
   {
     autoStart = containerCfg.autoStart;
     privateNetwork = true;
     hostAddress = containerCfg.hostAddress;
     localAddress = containerCfg.localAddress;
     privateUsers = "pick";
-    bindMounts = containerCfg.bindMounts;
+    bindMounts = plainMounts;
+    extraFlags = mapAttrsToList bindFlag flaggedMounts;
     config = { config, pkgs, lib, ... }: {
       imports = [
         ../common/base.nix
@@ -188,22 +231,29 @@ let
 
       networking.enableIPv6 = false;
 
-      networking.firewall = mkIf containerCfg.enableFirewallFiltering {
-        enable = true;
-        allowedTCPPorts = [ 22 ];
-        checkReversePath = "loose";
+      networking.firewall = mkMerge [
+        (mkIf (containerCfg.blockedIps != [ ]) {
+          enable = true;
+          extraCommands = concatMapStringsSep "\n" (ip: "iptables -A OUTPUT -d ${ip} -j REJECT") containerCfg.blockedIps;
+        })
 
-        extraCommands = ''
-          # Allow local loopback traffic
-          iptables -A OUTPUT -o lo -j ACCEPT
+        (mkIf containerCfg.enableFirewallFiltering {
+          enable = true;
+          allowedTCPPorts = [ 22 ];
+          checkReversePath = "loose";
 
-          # Allow static IPs (supports both individual IPs and CIDR ranges)
-          ${lib.concatMapStringsSep "\n" (ip:
-            "iptables -A OUTPUT -d ${ip} -j ACCEPT"
-          ) containerCfg.allowedIps}
-          iptables -A OUTPUT -j REJECT
-        '';
-      };
+          extraCommands = ''
+            # Allow local loopback traffic
+            iptables -A OUTPUT -o lo -j ACCEPT
+
+            # Allow static IPs (supports both individual IPs and CIDR ranges)
+            ${lib.concatMapStringsSep "\n" (ip:
+              "iptables -A OUTPUT -d ${ip} -j ACCEPT"
+            ) containerCfg.allowedIps}
+            iptables -A OUTPUT -j REJECT
+          '';
+        })
+      ];
 
       systemd.timers.resolve-domains = mkIf containerCfg.enableFirewallFiltering {
         wantedBy = [ "timers.target" ];
@@ -259,6 +309,19 @@ in
 
   config = {
     containers = mapAttrs mkDevContainer cfg;
+
+    # nspawn-flag mounts are invisible to the containers module.
+    systemd.services = mapAttrs' (name: containerCfg:
+      nameValuePair "container@${name}" ({
+        unitConfig.RequiresMountsFor = mapAttrsToList
+          (_: m: if m.hostPath != null then m.hostPath else m.mountPoint)
+          (filterAttrs (_: hasMountOptions) containerCfg.bindMounts);
+      } // optionalAttrs (!containerCfg.tun) {
+        # nixpkgs hands out /dev/net/tun to user-namespaced containers.
+        serviceConfig.DeviceAllow = mkForce (
+          map (d: "${d.node} ${d.modifier}") config.containers.${name}.allowedDevices
+        );
+      })) cfg;
 
     networking.firewall.trustedInterfaces = mapAttrsToList (name: _: "ve-${name}") cfg;
     networking.nat.internalInterfaces = mapAttrsToList (name: _: "ve-${name}") cfg;

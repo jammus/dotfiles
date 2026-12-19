@@ -26,6 +26,14 @@
           };
         };
       };
+      # CI builds otherwise accumulate forever in this container's own store,
+      # which shares the host's root filesystem.
+      nix.settings.auto-optimise-store = true;
+      nix.gc = {
+        automatic = true;
+        dates = "daily";
+        options = "--delete-older-than 7d";
+      };
       environment.systemPackages = with pkgs; [
         git
         devenv

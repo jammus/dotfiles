@@ -16,6 +16,7 @@
       ../../common/sound.nix
       ../../common/bluetooth.nix
       ../../roles/syncthing.nix
+      ./agents.nix
     ];
 
   hardware.graphics.enable32Bit = true;
@@ -102,6 +103,9 @@
 
   environment.sessionVariables = rec {
     WLR_NO_HARDWARE_CURSORS = "1";
+    # niri recommends the direct nvidia backend; also stops hyprlock's
+    # eglSwapBuffers EGL_BAD_ALLOC failures on the proprietary driver.
+    NVD_BACKEND = "direct";
   };
 
   # Configure keymap and monitor setup in X11

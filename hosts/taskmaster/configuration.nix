@@ -4,6 +4,9 @@
 
 { config, lib, pkgs, inputs, ... }:
 
+let
+  lan = import ../../common/lan.nix;
+in
 {
   imports =
     [ # Include the results of the hardware scan.
@@ -25,7 +28,7 @@
       ../../roles/prometheus-node.nix
       ../../roles/immich.nix
       ../../roles/ersatztv.nix
-      ../../roles/agent.nix
+      ./agents.nix
       ../../roles/forgejo.nix
       ../../roles/ci-runner.nix
       ../../roles/matrix.nix
@@ -37,6 +40,13 @@
   nix.settings = {
     max-jobs = 2;
     cores = 2;
+  };
+
+  nix.settings.auto-optimise-store = true;
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 14d";
   };
 
   hardware.nvidia.open = false;
@@ -284,7 +294,17 @@
     availableKernelModules = [ "r8169" ];
   };
   networking.useDHCP = false;
-  networking.interfaces.enp7s0.useDHCP = true;
+  # NM was racing the scripted DHCP client on this interface; keep NM off it and
+  # pin the address statically.
+  networking.networkmanager.unmanaged = [ "interface-name:enp7s0" ];
+  networking.interfaces.enp7s0.ipv4.addresses = [
+    {
+      address = lan.hosts.taskmaster;
+      prefixLength = 24;
+    }
+  ];
+  networking.defaultGateway = lan.gateway;
+  networking.nameservers = [ lan.gateway ];
   networking.nat.externalInterface = "enp7s0";
 
   # Setup keyfile

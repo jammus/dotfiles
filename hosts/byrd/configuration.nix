@@ -11,7 +11,7 @@
       ../../common/base.nix
       ../../common/users.nix
       ../../common/networking.nix
-      ../../roles/agent.nix
+      ./agents.nix
     ];
 
   services.avahi.enable = false;

@@ -127,6 +127,9 @@
           };
         } 
       ];
+      specialArgs = {
+        inherit inputs;
+      };
     };
     nixosConfigurations.lagavulin = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";

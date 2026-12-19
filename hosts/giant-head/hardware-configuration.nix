@@ -38,6 +38,14 @@
       fsType = "zfs";
     };
 
+  # Created out of band: zfs create .../safe/home/agents
+  # (plus zfs set setuid=off devices=off refquota=20G)
+  fileSystems."/home/jammus/agents" =
+    { device = "headpool/encrypted/safe/home/agents";
+      fsType = "zfs";
+      options = [ "nofail" ];
+    };
+
   #swapDevices =
     #[ { device = "/dev/disk/by-uuid/3463691c-4c2c-42e5-8532-a801400814ae"; }
     #];
