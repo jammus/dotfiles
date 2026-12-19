@@ -1,8 +1,12 @@
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 let
   ghostty-package = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.ghostty-bin else pkgs.ghostty;
 in
 {
+  time.timeZone = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (
+    lib.mkDefault "Asia/Singapore"
+  );
+
   # Allow unfree packages
   nixpkgs.config.allowUnfree = true;
 

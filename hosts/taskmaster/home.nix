@@ -2,7 +2,7 @@
 { pkgs, ... }:
 {
   imports = [
-    ./beets.nix
+    ../../home/beets.nix
   ];
 }
 

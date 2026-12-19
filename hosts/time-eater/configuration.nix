@@ -23,9 +23,6 @@
 
   services.openssh.settings.PasswordAuthentication = false;
 
-  # Set your time zone.
-  time.timeZone = "Asia/Singapore";
-
   environment.systemPackages = with pkgs; [
     vim
   ];

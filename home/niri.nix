@@ -8,7 +8,7 @@
 
     binds = {
       "Mod+Return".action.spawn = "ghostty";
-      "Mod+Space".action.spawn = ["wofi" "--show" "drun" "-o" "DP-3"];
+      "Mod+Space".action.spawn = ["wofi" "--show" "drun"];
 
       "Mod+Shift+C".action.close-window = {};
 
@@ -98,20 +98,8 @@
       ];
     };
 
-    outputs.DP-1 = {
-      variable-refresh-rate = true;
-    };
-
-    outputs.DP-2 = {
-      transform = {
-        rotation = 270;
-      };
-    };
-
     spawn-at-startup = [
       { command = ["waybar"]; }
-      { command = ["swaybg" "-o" "DP-1" "-i" "${../assets/wallpaper_r.jpg}"
-      "-o" "DP-2" "-i" "${../assets/wallpaper_l.jpg}" "-m" "fill"]; }
       { command = ["hypridle"]; }
     ];
 

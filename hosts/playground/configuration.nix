@@ -36,9 +36,6 @@
   # Enable networking
   networking.networkmanager.enable = true;
 
-  # Set your time zone.
-  time.timeZone = "Asia/Singapore";
-
   # Select internationalisation properties.
   i18n.defaultLocale = "en_SG.utf8";
 

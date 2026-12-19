@@ -4,7 +4,7 @@
 
   programs.waybar = {
     enable = true;
-    settings = [{
+    settings."main" = {
       position = "bottom";
       height = 52;
       modules-left = [ "hyprland/workspaces" "niri/workspaces" ];
@@ -19,10 +19,6 @@
       };
       "niri/workspaces" = {
         active-only = false;
-        persistent-workspaces = {
-          "DP-1" = [ 1 2 3 4 5 6 7 8 9];
-          "DP-2" = [ 11 12 13 14 15 16 17 18 19];
-        };
         format = "{icon}";
         format-icons = {
           "1" = "一";
@@ -52,10 +48,6 @@
       };
       "hyprland/workspaces" = {
         active-only = false;
-        persistent-workspaces = {
-          "DP-1" = [ 1 2 3 4 5 6 7 8 9];
-          "DP-2" = [ 11 12 13 14 15 16 17 18 19];
-        };
         format = "{icon}";
         format-icons = {
           "1" = "一";
@@ -95,6 +87,6 @@
       "clock" = {
         format = " <span color=\"#89b482\">:now</span> [[<span color=\"#d3869b\">{0:%Y %m %d}</span>] [<span color=\"#d3869b\">{0:%H %M}</span>]]}}";
       };
-    }];
+    };
   };
 }

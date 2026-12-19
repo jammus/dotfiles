@@ -120,6 +120,7 @@
             imports = [
               ./home/default.nix
               ./home/linux-desktop.nix
+              ./hosts/giant-head/home.nix
             ];
             home.packages = [
               paved-paths.packages.x86_64-linux.init-project
@@ -147,6 +148,7 @@
             imports = [
               ./home/default.nix
               ./home/linux-desktop.nix
+              ./hosts/lagavulin/home.nix
             ];
             home.packages = [
               paved-paths.packages.x86_64-linux.init-project
@@ -168,7 +170,7 @@
             imports = [
               ./home/default.nix
               ./home/linux.nix
-              ./home/taskmaster.nix
+              ./hosts/taskmaster/home.nix
             ];
             home.packages = [
               paved-paths.packages.x86_64-linux.init-project

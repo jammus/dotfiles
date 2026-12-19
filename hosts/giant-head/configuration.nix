@@ -90,9 +90,6 @@
   networking.interfaces.enp38s0.wakeOnLan.enable = true;
   networking.nat.externalInterface = "enp38s0";
 
-  # Set your time zone.
-  time.timeZone = "Asia/Singapore";
-
   # Select internationalisation properties.
   i18n.defaultLocale = "en_SG.UTF-8";
 
