@@ -1,6 +1,15 @@
 { pkgs, lib, config, ... }:
 {
   programs.niri.settings = {
+    input = {
+      keyboard = {
+        xkb = {
+          layout = "us";
+          options = "caps:escape";
+        };
+      };
+    };
+
     animations = {
       workspace-switch.enable = false;
       window-movement.enable = false;
